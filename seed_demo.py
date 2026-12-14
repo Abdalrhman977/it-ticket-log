@@ -22,7 +22,7 @@ os.environ["TICKETS_DB"] = "demo.db"
 os.environ["TICKETS_CONFIG"] = "config.example.yaml"
 
 from app import CONFIG, DB_PATH, app  # noqa: E402  (import after setting env vars)
-from models import Ticket, db  # noqa: E402
+from models import Note, Ticket, db  # noqa: E402
 
 TICKET_COUNT = 40
 DAYS_BACK = 30
@@ -55,11 +55,26 @@ SAMPLES = {
         ("Kitchen printer", "Kitchen printer not printing orders", "Cleared paper jam", "Paper jam"),
         ("Receipt printer", "Receipts printing very faint", "Replaced thermal paper roll", "Low-quality paper"),
     ],
+    "Server": [
+        ("Server", "Server not reachable from POS", "Restarted the server service", "Service stopped after update"),
+    ],
+    "Power": [
+        ("Server", "Server shut down due to power cut", "Started the server after power came back", "No UPS"),
+        ("Router", "Router off after power cut", "Turned the router back on", "No UPS on network rack"),
+    ],
     "Other": [
         ("Phone", "Branch phone line dead", "Reported to the phone company", "Provider fault"),
     ],
 }
-REPORTERS = ["Cashier", "Branch staff", "Kitchen staff", "Accountant", "Storekeeper"]
+REPORTERS = ["Cashier", "Branch staff", "Kitchen staff", "Accountant", "Store manager"]
+
+# Example timelines for the notes feature: each is a list of notes, oldest first
+NOTE_STORIES = [
+    ["Called the branch, device has no power light", "Asked the store manager to approve a replacement",
+     "Replacement approved, ordered from vendor"],
+    ["Checked cables, all fine", "Vendor says the part arrives in 3 days"],
+    ["Remote session: issue reproduced", "Applied fix, asked staff to test during lunch rush"],
+]
 
 
 def make_ticket(rng, now):
@@ -71,13 +86,13 @@ def make_ticket(rng, now):
     opened = now - timedelta(days=rng.randint(0, DAYS_BACK - 1),
                              hours=rng.randint(0, 10), minutes=rng.randint(0, 59))
 
-    # Most tickets are closed; recent ones are more likely to still be open
-    status = rng.choices(["Closed", "In Progress", "Open"], weights=[80, 10, 10])[0]
+    # Most tickets are closed; a few are still being worked on or waiting
+    status = rng.choices(["Closed", "In Progress", "Waiting", "Open"], weights=[75, 9, 8, 8])[0]
     closed = None
     if status == "Closed":
         closed = min(opened + timedelta(minutes=rng.randint(15, 60 * 24)), now)
 
-    return Ticket(
+    ticket = Ticket(
         branch=branch, category=category, device=device, problem=problem,
         fix=fix if status == "Closed" else "",
         root_cause=cause if status == "Closed" else "",
@@ -85,17 +100,27 @@ def make_ticket(rng, now):
         time_spent_minutes=rng.choice([10, 15, 20, 30, 45, 60, 90]),
         reported_by=rng.choice(REPORTERS),
     )
+    if status == "Waiting":
+        ticket.waiting_since = min(opened + timedelta(hours=rng.randint(1, 6)), now)
+
+    # About 1 in 4 tickets gets a small notes timeline
+    if rng.random() < 0.25 or status == "Waiting":
+        when = opened
+        for text in rng.choice(NOTE_STORIES):
+            when = min(when + timedelta(hours=rng.randint(1, 20)), now)
+            ticket.notes.append(Note(text=text, created_at=when))
+    return ticket
 
 
 def main():
     with app.app_context():
         if Ticket.query.count() > 0:
             sys.exit(f"STOP: {DB_PATH} already has tickets. Delete demo.db to start over.")
-        rng = random.Random(7)   # fixed seed -> the same demo data every time
+        rng = random.Random(2)   # fixed seed -> the same demo data every time
         now = datetime.now()
         db.session.add_all(make_ticket(rng, now) for _ in range(TICKET_COUNT))
         db.session.commit()
-        print(f"Added {TICKET_COUNT} demo tickets to {DB_PATH}")
+        print(f"Added {TICKET_COUNT} demo tickets ({Note.query.count()} notes) to {DB_PATH}")
 
 
 if __name__ == "__main__":

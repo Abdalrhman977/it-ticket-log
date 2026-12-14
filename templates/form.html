@@ -8,8 +8,20 @@
 {% block content %}
 <h1 class="h3 mb-3">{{ 'Edit ticket #' ~ ticket.id if ticket.id else 'New ticket' }}</h1>
 
+{# Quick templates (from config.yaml): only on the New ticket page #}
+{% if not ticket.id and config.get('templates') %}
+<div class="mb-3">
+  <span class="text-muted small me-2">Quick fill:</span>
+  {% for tpl in config.templates %}
+    {# type="button" -> clicking it does NOT submit the form #}
+    <button type="button" class="btn btn-sm btn-outline-primary mb-1"
+            onclick="applyTemplate({{ loop.index0 }})">{{ tpl.name }}</button>
+  {% endfor %}
+</div>
+{% endif %}
+
 {# method="post" -> the browser sends the fields to the same URL; app.py handles POST #}
-<form method="post" class="card card-body shadow-sm">
+<form method="post" id="ticket-form" class="card card-body shadow-sm">
   <div class="row g-3">
 
     <div class="col-md-4">
@@ -37,16 +49,36 @@
           <option {{ 'selected' if s == ticket.status }}>{{ s }}</option>
         {% endfor %}
       </select>
+      {# Waiting info: only shown when there is something to show #}
+      {% if ticket.waiting_since %}
+        <div class="form-text">Waiting since {{ ticket.waiting_since.strftime('%Y-%m-%d %H:%M') }}</div>
+      {% endif %}
+      {% if ticket.waiting_minutes %}
+        <div class="form-text">Time in Waiting so far: {{ '%.1f'|format(ticket.waiting_minutes / 60) }} h
+          (not counted in time to resolve)</div>
+      {% endif %}
     </div>
 
     <div class="col-md-4">
       <label class="form-label">Device</label>
-      <input name="device" class="form-control" value="{{ ticket.device or '' }}" placeholder="e.g. POS 2">
+      {#
+        <datalist> = a list of suggestions for a normal text box (connected by list="...").
+        Unlike <select>, you can still type any value, e.g. "POS 2".
+      #}
+      <input name="device" class="form-control" list="device-list" autocomplete="off"
+             value="{{ ticket.device or '' }}" placeholder="Pick or type">
+      <datalist id="device-list">
+        {% for d in config.get('devices', []) %}<option value="{{ d }}">{% endfor %}
+      </datalist>
     </div>
 
     <div class="col-md-4">
       <label class="form-label">Reported by</label>
-      <input name="reported_by" class="form-control" value="{{ ticket.reported_by or '' }}" placeholder="e.g. Cashier">
+      <input name="reported_by" class="form-control" list="reporter-list" autocomplete="off"
+             value="{{ ticket.reported_by or '' }}" placeholder="Pick or type">
+      <datalist id="reporter-list">
+        {% for r in config.get('reporters', []) %}<option value="{{ r }}">{% endfor %}
+      </datalist>
     </div>
 
     <div class="col-md-4">
@@ -57,17 +89,17 @@
 
     <div class="col-12">
       <label class="form-label">Problem *</label>
-      <textarea name="problem" class="form-control" rows="3" required>{{ ticket.problem or '' }}</textarea>
+      <textarea name="problem" class="form-control" rows="3" spellcheck="true" required>{{ ticket.problem or '' }}</textarea>
     </div>
 
     <div class="col-md-6">
       <label class="form-label">Fix</label>
-      <textarea name="fix" class="form-control" rows="3">{{ ticket.fix or '' }}</textarea>
+      <textarea name="fix" class="form-control" rows="3" spellcheck="true">{{ ticket.fix or '' }}</textarea>
     </div>
 
     <div class="col-md-6">
       <label class="form-label">Root cause</label>
-      <textarea name="root_cause" class="form-control" rows="3">{{ ticket.root_cause or '' }}</textarea>
+      <textarea name="root_cause" class="form-control" rows="3" spellcheck="true">{{ ticket.root_cause or '' }}</textarea>
     </div>
 
     <div class="col-md-4">
@@ -80,7 +112,7 @@
       <label class="form-label">Closed at</label>
       <input type="datetime-local" name="closed_at" class="form-control"
              value="{{ ticket.closed_at.strftime(form_dt) if ticket.closed_at else '' }}">
-      <div class="form-text">Only used when status is Closed. Leave empty = now.</div>
+      <div class="form-text">Only used when status is Closed. Empty = opened at + time spent, or now.</div>
     </div>
   </div>
 
@@ -89,4 +121,53 @@
     <a class="btn btn-link" href="{{ url_for('ticket_list') }}">Cancel</a>
   </div>
 </form>
+
+{#
+  Notes timeline: only for an existing ticket (a new one has no id to attach notes to).
+  It's a SEPARATE form under the ticket form: HTML doesn't allow a form inside a form.
+#}
+{% if ticket.id %}
+<div class="card card-body shadow-sm mt-3" id="notes">
+  <h2 class="h6">Notes / updates</h2>
+
+  <form method="post" action="{{ url_for('ticket_add_note', ticket_id=ticket.id) }}" class="d-flex gap-2 mb-3">
+    <input name="text" class="form-control" spellcheck="true" placeholder="e.g. asked manager about the fan" required>
+    <button class="btn btn-outline-primary text-nowrap">Add note</button>
+  </form>
+
+  {% if ticket.notes %}
+    <ul class="list-unstyled mb-0">
+    {% for note in ticket.notes %}   {# newest first (order_by in models.py) #}
+      <li class="border-start border-3 ps-3 pb-2 mb-2">
+        <div class="small text-muted">{{ note.created_at.strftime('%Y-%m-%d %H:%M') }}</div>
+        {# white-space: pre-line keeps line breaks the way you typed them #}
+        <div style="white-space: pre-line">{{ note.text }}</div>
+      </li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    <p class="text-muted small mb-0">No notes yet.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+{% if not ticket.id and config.get('templates') %}
+<script>
+  // The templates from config.yaml, turned into a JavaScript list by |tojson
+  const TEMPLATES = {{ config.templates|tojson }};
+
+  // Fill the form from template number i. Branch, status and times are not
+  // touched, so the branch you already picked stays.
+  function applyTemplate(i) {
+    const form = document.getElementById('ticket-form');
+    for (const field of ['category', 'device', 'problem', 'root_cause', 'fix']) {
+      if (TEMPLATES[i][field] !== undefined) {
+        form.elements[field].value = TEMPLATES[i][field];
+      }
+    }
+  }
+</script>
+{% endif %}
 {% endblock %}

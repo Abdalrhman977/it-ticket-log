@@ -8,7 +8,7 @@
     {# request.query_string = the current filters, so exports match what you see #}
     <a class="btn btn-outline-success" href="{{ url_for('export_csv') }}?{{ request.query_string.decode() }}">Export CSV</a>
     <a class="btn btn-outline-success" href="{{ url_for('export_xlsx') }}?{{ request.query_string.decode() }}">Export Excel</a>
-    <a class="btn btn-primary" href="{{ url_for('ticket_new') }}">+ New ticket</a>
+    <a class="btn btn-primary" href="{{ url_for('ticket_new') }}" title="Shortcut: N">+ New ticket <kbd class="ms-1">N</kbd></a>
   </div>
 </div>
 
@@ -85,12 +85,22 @@
       {# truncate = cut long text so the table stays readable #}
       <td>{{ t.problem|truncate(60) }}</td>
       <td>
-        {# pick a badge colour based on the status #}
-        {% set color = {'Open': 'danger', 'In Progress': 'warning', 'Closed': 'success'}[t.status] %}
-        <span class="badge text-bg-{{ color }}">{{ t.status }}</span>
+        {# badge colour comes from STATUS_COLORS in models.py #}
+        <span class="badge text-bg-{{ status_colors.get(t.status, 'secondary') }}">{{ t.status }}</span>
       </td>
       <td>{{ t.closed_at.strftime('%Y-%m-%d %H:%M') if t.closed_at else '' }}</td>
-      <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ticket_edit', ticket_id=t.id) }}">Edit</a></td>
+      <td class="text-nowrap">
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ticket_edit', ticket_id=t.id) }}">Edit</a>
+        {# url_for adds ?from=ID because "from" isn't part of the route #}
+        <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ticket_new', **{'from': t.id}) }}"
+           title="New ticket with the same details">Duplicate</a>
+        {% if t.status != 'Closed' %}
+          {# A tiny form, because closing changes data -> POST, not a link #}
+          <form method="post" action="{{ url_for('ticket_quick_close', ticket_id=t.id) }}" class="d-inline">
+            <button class="btn btn-sm btn-outline-success" title="Set status to Closed">Close</button>
+          </form>
+        {% endif %}
+      </td>
     </tr>
   {% endfor %}
   </tbody>
@@ -100,4 +110,20 @@
 {% else %}
   <p class="text-muted">No tickets yet. Log the first one!</p>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Keyboard shortcut: press N to open the New ticket page.
+  document.addEventListener('keydown', function (event) {
+    // Ignore it while typing in a box (e.g. searching for "network")...
+    const tag = event.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    // ...and when Ctrl/Alt/Cmd is held (so Ctrl+N still opens a browser window)
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.key === 'n' || event.key === 'N') {
+      window.location.href = "{{ url_for('ticket_new') }}";
+    }
+  });
+</script>
 {% endblock %}

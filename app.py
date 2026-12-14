@@ -14,11 +14,11 @@ from datetime import date, datetime, timedelta
 import yaml
 from flask import (Flask, Response, abort, flash, redirect, render_template,
                    request, url_for)
-from sqlalchemy import or_
+from sqlalchemy import case, or_
 
 import backup
 import reports
-from models import STATUSES, Ticket, db
+from models import STATUS_COLORS, STATUSES, Note, Ticket, db
 
 # ------------------------------------------------------------------ settings
 
@@ -55,6 +55,9 @@ app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///" + DB_PATH
 app.config["SECRET_KEY"] = "local-only-dev-key"
 
 db.init_app(app)
+
+# Jinja "globals" are available in EVERY template without passing them each time
+app.jinja_env.globals["status_colors"] = STATUS_COLORS
 
 # Date formats used by the HTML inputs
 FORM_DT = "%Y-%m-%dT%H:%M"   # <input type="datetime-local">
@@ -115,20 +118,63 @@ def fill_ticket_from_form(ticket):
     # Left empty: keep the old time, or use "now" for a new ticket.
     ticket.opened_at = parse_dt(form.get("opened_at")) or ticket.opened_at or datetime.now()
 
-    # --- closing logic ---
-    # closed_at is editable too: if you log a ticket an hour after you fixed it,
-    # "now" would be wrong and would spoil the average-time-to-resolve numbers.
+    # --- closing logic (the rules are in close_ticket below) ---
     new_status = form.get("status")
     if new_status == "Closed":
-        # typed time  ->  else the time it was already closed  ->  else now
-        ticket.closed_at = parse_dt(form.get("closed_at")) or ticket.closed_at or datetime.now()
+        close_ticket(ticket, parse_dt(form.get("closed_at")))
         if ticket.closed_at < ticket.opened_at:
             errors.append("Closed at can't be earlier than Opened at.")
     else:
         ticket.closed_at = None      # not closed (or re-opened) -> no close time
-    ticket.status = new_status
+        track_waiting(ticket, new_status)
+        ticket.status = new_status
 
     return errors
+
+
+def track_waiting(ticket, new_status):
+    """
+    Keep count of how long a ticket sits in "Waiting".
+    Call it BEFORE changing ticket.status (it compares old and new status).
+      - going INTO Waiting:   remember the time (waiting_since)
+      - coming OUT of Waiting: add the minutes to waiting_minutes
+    """
+    was_waiting = ticket.status == "Waiting"
+    if new_status == "Waiting" and not was_waiting:
+        ticket.waiting_since = datetime.now()
+    elif was_waiting and new_status != "Waiting" and ticket.waiting_since:
+        # If it's being closed, the wait ended at the close time; otherwise now
+        end = ticket.closed_at if new_status == "Closed" and ticket.closed_at else datetime.now()
+        minutes = max(0, int((end - ticket.waiting_since).total_seconds() // 60))
+        ticket.waiting_minutes = (ticket.waiting_minutes or 0) + minutes
+        ticket.waiting_since = None
+
+
+def close_ticket(ticket, typed_closed_at=None):
+    """
+    Close a ticket and work out closed_at / time spent. Used by the form AND
+    by the "Quick close" button, so both follow the same rules:
+
+      1. You typed "Closed at"      -> use it. If time spent is empty,
+                                       time spent = closed_at - opened_at.
+      2. Else time spent is filled  -> closed_at = opened_at + time spent
+      3. Else it was closed before  -> keep that close time
+      4. Else                       -> closed_at = now
+    """
+    now = datetime.now()
+    if typed_closed_at:
+        ticket.closed_at = typed_closed_at
+        if ticket.time_spent_minutes is None and typed_closed_at >= ticket.opened_at:
+            # timedelta -> seconds -> whole minutes (// = divide and drop the decimals)
+            ticket.time_spent_minutes = int((typed_closed_at - ticket.opened_at).total_seconds() // 60)
+    elif ticket.time_spent_minutes:
+        # min(): if the ticket was opened 10 minutes ago and you spent 60,
+        # don't put the close time in the future
+        ticket.closed_at = min(ticket.opened_at + timedelta(minutes=ticket.time_spent_minutes), now)
+    elif ticket.closed_at is None:
+        ticket.closed_at = now
+    track_waiting(ticket, "Closed")   # if it was Waiting, count that time
+    ticket.status = "Closed"
 
 
 def filtered_query(args):
@@ -162,7 +208,11 @@ def filtered_query(args):
         like = f"%{text}%"
         q = q.filter(or_(Ticket.problem.ilike(like), Ticket.fix.ilike(like)))
 
-    return q.order_by(Ticket.opened_at.desc())
+    # Sort: unfinished tickets (Open / In Progress / Waiting) pinned at the top,
+    # then Closed ones; newest first inside each group.
+    #   ORDER BY CASE WHEN status = 'Closed' THEN 1 ELSE 0 END, opened_at DESC
+    closed_last = case((Ticket.status == "Closed", 1), else_=0)
+    return q.order_by(closed_last, Ticket.opened_at.desc())
 
 
 # Columns used by both exports, in this order
@@ -212,6 +262,18 @@ def ticket_list():
 def ticket_new():
     """Page 2: GET shows an empty form, POST saves it."""
     ticket = Ticket(status="Open", opened_at=datetime.now())
+
+    # "Duplicate": /new?from=5 pre-fills the form from ticket #5.
+    # We copy the text fields only. Times, status and time spent start fresh,
+    # because the copy is a NEW issue (e.g. same problem at another branch).
+    source_id = request.args.get("from", type=int)
+    if request.method == "GET" and source_id:
+        source = db.session.get(Ticket, source_id) or abort(404)
+        for field in ["branch", "category", "device", "problem", "fix",
+                      "root_cause", "reported_by"]:
+            setattr(ticket, field, getattr(source, field))   # ticket.X = source.X
+        flash(f"Copied from ticket #{source.id}. Change the branch and save.", "info")
+
     if request.method == "POST":
         errors = fill_ticket_from_form(ticket)
         if not errors:
@@ -240,6 +302,36 @@ def ticket_edit(ticket_id):
             flash(e, "danger")
     return render_template("form.html", ticket=ticket, config=CONFIG,
                            statuses=STATUSES, form_dt=FORM_DT)
+
+
+@app.route("/edit/<int:ticket_id>/note", methods=["POST"])
+def ticket_add_note(ticket_id):
+    """Add one note to a ticket's timeline, then go back to the ticket."""
+    ticket = db.session.get(Ticket, ticket_id) or abort(404)
+    text = request.form.get("text", "").strip()
+    if text:
+        # ticket.notes is a list: appending to it saves the note WITH ticket_id set
+        ticket.notes.append(Note(text=text))
+        db.session.commit()
+        flash("Note added.", "success")
+    else:
+        flash("The note is empty.", "danger")
+    return redirect(url_for("ticket_edit", ticket_id=ticket.id) + "#notes")
+
+
+@app.route("/close/<int:ticket_id>", methods=["POST"])
+def ticket_quick_close(ticket_id):
+    """
+    "Quick close" button on the list. POST only: anything that CHANGES data
+    should be a POST, so just opening a link can never close a ticket.
+    """
+    ticket = db.session.get(Ticket, ticket_id) or abort(404)
+    if ticket.status != "Closed":
+        close_ticket(ticket)
+        db.session.commit()
+        flash(f"Ticket #{ticket.id} closed.", "success")
+    # request.referrer = the page you clicked from, so your filters stay
+    return redirect(request.referrer or url_for("ticket_list"))
 
 
 @app.route("/dashboard")
@@ -302,7 +394,10 @@ def add_missing_columns(new_columns):
 
 # Columns added AFTER the first version of the table. Example for your practice task:
 #   NEW_COLUMNS = {"priority": "VARCHAR(20) DEFAULT 'Normal'"}
-NEW_COLUMNS = {}
+NEW_COLUMNS = {
+    "waiting_minutes": "INTEGER",
+    "waiting_since": "DATETIME",
+}
 
 with app.app_context():
     db.create_all()                   # create the table the first time

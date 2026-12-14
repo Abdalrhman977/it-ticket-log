@@ -14,7 +14,13 @@ from flask_sqlalchemy import SQLAlchemy
 db = SQLAlchemy()
 
 # The only allowed status values. Kept here so every file uses the same list.
-STATUSES = ["Open", "In Progress", "Closed"]
+# "Waiting" = waiting on a purchase, an approval or a vendor (not on you).
+STATUSES = ["Open", "In Progress", "Waiting", "Closed"]
+
+# Bootstrap colour for each status badge (danger = red, warning = yellow,
+# info = light blue, success = green). One place, used by every page.
+STATUS_COLORS = {"Open": "danger", "In Progress": "warning",
+                 "Waiting": "info", "Closed": "success"}
 
 
 class Ticket(db.Model):
@@ -40,6 +46,33 @@ class Ticket(db.Model):
     time_spent_minutes = db.Column(db.Integer)  # how long you worked on it
     reported_by = db.Column(db.String(100))     # who called: manager, cashier...
 
+    # Added later (see NEW_COLUMNS in app.py). Time spent in "Waiting" is
+    # subtracted from the time-to-resolve stats, so waiting a week for a new
+    # part doesn't make your average look bad.
+    waiting_minutes = db.Column(db.Integer)     # total minutes spent in Waiting so far
+    waiting_since = db.Column(db.DateTime)      # when it went into Waiting (empty if not waiting)
+
+    # Not a column: a shortcut to this ticket's notes (see the Note class below).
+    # ticket.notes gives a list of Note objects, newest first.
+    notes = db.relationship("Note", backref="ticket", order_by="Note.created_at.desc()",
+                            cascade="all, delete-orphan")
+
     def __repr__(self):
         # How the object prints in the terminal - handy when debugging
         return f"<Ticket {self.id} {self.branch} {self.status}>"
+
+
+class Note(db.Model):
+    """
+    One update on a ticket ("asked manager about fan", "fan approved").
+    This is a SECOND table. Each note points to its ticket with ticket_id:
+    that's a "foreign key", the classic one-to-many relationship
+    (one ticket -> many notes).
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    ticket_id = db.Column(db.Integer, db.ForeignKey("ticket.id"), nullable=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    text = db.Column(db.Text, nullable=False)
+
+    def __repr__(self):
+        return f"<Note {self.id} on ticket {self.ticket_id}>"

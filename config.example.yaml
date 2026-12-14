@@ -31,4 +31,61 @@ categories:
   - ERP
   - PC
   - Printer
+  - Server
+  - Power
+  - Other
+
+# Suggestions for the "Device" and "Reported by" boxes.
+# They show as a dropdown, but you can still type something else.
+devices:
+  - Server
+  - POS
+  - Router
+  - Firewall
+  - Access Point
+  - NVR
+  - PC
+  - Laptop
+  - Phone
+  - Tablet
+  - Printer
+  - Other
+
+# Quick templates: buttons on the New ticket page that fill in the form.
+# Copy a block to add your own. Any field you leave out stays as it is.
+# category must be one of the categories above.
+templates:
+  - name: Power cut
+    category: Power
+    device: Server
+    problem: Server shut down due to branch power cut
+    root_cause: Power cut at the branch (no UPS)
+    fix: Started the server after power came back, checked POS and ERP connection
+
+  - name: Router down
+    category: Network
+    device: Router
+    problem: Router down - no internet at the branch
+    root_cause: Router hung / ISP line down
+    fix: Restarted the router, checked the ISP line and the connection to HQ
+
+  - name: ERP key not found
+    category: ERP
+    device: PC
+    problem: ERP shows "key not found"
+    root_cause: ERP license key not detected
+    fix: Re-entered the license key and restarted ERP
+
+  - name: MAC filter (phone)
+    category: Network
+    device: Phone
+    problem: Phone can't connect to Wi-Fi
+    root_cause: Phone MAC address not in the router's MAC filter list
+    fix: Added the phone's MAC address to the router's MAC filter
+
+reporters:
+  - Cashier
+  - Branch staff
+  - Store manager
+  - Head office
   - Other
