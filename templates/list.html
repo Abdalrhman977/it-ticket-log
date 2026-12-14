@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Tickets{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Tickets ({{ tickets|length }})</h1>
+  <div>
+    {# request.query_string = the current filters, so exports match what you see #}
+    <a class="btn btn-outline-success" href="{{ url_for('export_csv') }}?{{ request.query_string.decode() }}">Export CSV</a>
+    <a class="btn btn-outline-success" href="{{ url_for('export_xlsx') }}?{{ request.query_string.decode() }}">Export Excel</a>
+    <a class="btn btn-primary" href="{{ url_for('ticket_new') }}">+ New ticket</a>
+  </div>
+</div>
+
+{#
+  Stage 2 - filters. method="get" puts the values in the URL (?branch=...&q=...),
+  so a filtered view can be bookmarked, and the Back button works.
+#}
+<form method="get" class="card card-body shadow-sm mb-3">
+  <div class="row g-2 align-items-end">
+    <div class="col-md-2">
+      <label class="form-label small">Branch</label>
+      <select name="branch" class="form-select form-select-sm">
+        <option value="">All</option>
+        {% for b in config.branches %}
+          <option {{ 'selected' if b == args.get('branch') }}>{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Category</label>
+      <select name="category" class="form-select form-select-sm">
+        <option value="">All</option>
+        {% for c in config.categories %}
+          <option {{ 'selected' if c == args.get('category') }}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Status</label>
+      <select name="status" class="form-select form-select-sm">
+        <option value="">All</option>
+        {% for s in statuses %}
+          <option {{ 'selected' if s == args.get('status') }}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Opened from</label>
+      <input type="date" name="date_from" class="form-control form-control-sm" value="{{ args.get('date_from', '') }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Opened to</label>
+      <input type="date" name="date_to" class="form-control form-control-sm" value="{{ args.get('date_to', '') }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label small">Search problem / fix</label>
+      <input name="q" class="form-control form-control-sm" value="{{ args.get('q', '') }}" placeholder="e.g. printer">
+    </div>
+    <div class="col-12">
+      <button class="btn btn-sm btn-primary">Filter</button>
+      <a class="btn btn-sm btn-link" href="{{ url_for('ticket_list') }}">Clear</a>
+    </div>
+  </div>
+</form>
+
+{% if tickets %}
+<table class="table table-hover bg-white shadow-sm">
+  <thead class="table-light">
+    <tr>
+      <th>#</th><th>Opened</th><th>Branch</th><th>Category</th>
+      <th>Device</th><th>Problem</th><th>Status</th><th>Closed</th><th></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for t in tickets %}
+    {# Not closed and older than 2 days -> highlight the row #}
+    {% set stale = t.status != 'Closed' and (now - t.opened_at).days >= 2 %}
+    <tr class="{{ 'table-warning' if stale }}">
+      <td>{{ t.id }}</td>
+      <td>{{ t.opened_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ t.branch }}</td>
+      <td>{{ t.category }}</td>
+      <td>{{ t.device or '' }}</td>
+      {# truncate = cut long text so the table stays readable #}
+      <td>{{ t.problem|truncate(60) }}</td>
+      <td>
+        {# pick a badge colour based on the status #}
+        {% set color = {'Open': 'danger', 'In Progress': 'warning', 'Closed': 'success'}[t.status] %}
+        <span class="badge text-bg-{{ color }}">{{ t.status }}</span>
+      </td>
+      <td>{{ t.closed_at.strftime('%Y-%m-%d %H:%M') if t.closed_at else '' }}</td>
+      <td><a class="btn btn-sm btn-outline-secondary" href="{{ url_for('ticket_edit', ticket_id=t.id) }}">Edit</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% elif args %}
+  <p class="text-muted">No tickets match these filters.</p>
+{% else %}
+  <p class="text-muted">No tickets yet. Log the first one!</p>
+{% endif %}
+{% endblock %}

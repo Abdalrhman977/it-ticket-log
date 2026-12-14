@@ -1,0 +1,26 @@
+# .gitignore - files git must NEVER upload.
+
+# Real data: tickets, their backups, and exports
+*.db
+*.sqlite
+backups/
+exports/
+*.csv
+*.xlsx
+
+# Real company names and subnets (config.example.yaml is uploaded instead)
+config.yaml
+
+# Secrets
+.env
+
+# Log file of the always-on app
+logs/
+
+# Things that can be re-created
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Screenshots ARE uploaded on purpose (screenshots/ is not listed here)

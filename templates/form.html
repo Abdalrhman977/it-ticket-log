@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{#
+  form.html - used for BOTH "new" and "edit".
+  If ticket.id is empty, it's a new ticket; otherwise we're editing one.
+#}
+{% block title %}{{ 'Edit #' ~ ticket.id if ticket.id else 'New ticket' }}{% endblock %}
+
+{% block content %}
+<h1 class="h3 mb-3">{{ 'Edit ticket #' ~ ticket.id if ticket.id else 'New ticket' }}</h1>
+
+{# method="post" -> the browser sends the fields to the same URL; app.py handles POST #}
+<form method="post" class="card card-body shadow-sm">
+  <div class="row g-3">
+
+    <div class="col-md-4">
+      <label class="form-label">Branch *</label>
+      <select name="branch" class="form-select" required>
+        {% for b in config.branches %}
+          <option {{ 'selected' if b == ticket.branch }}>{{ b }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Category *</label>
+      <select name="category" class="form-select" required>
+        {% for c in config.categories %}
+          <option {{ 'selected' if c == ticket.category }}>{{ c }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Status *</label>
+      <select name="status" class="form-select">
+        {% for s in statuses %}
+          <option {{ 'selected' if s == ticket.status }}>{{ s }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Device</label>
+      <input name="device" class="form-control" value="{{ ticket.device or '' }}" placeholder="e.g. POS 2">
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Reported by</label>
+      <input name="reported_by" class="form-control" value="{{ ticket.reported_by or '' }}" placeholder="e.g. Cashier">
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Opened at</label>
+      <input type="datetime-local" name="opened_at" class="form-control"
+             value="{{ ticket.opened_at.strftime(form_dt) if ticket.opened_at else '' }}">
+    </div>
+
+    <div class="col-12">
+      <label class="form-label">Problem *</label>
+      <textarea name="problem" class="form-control" rows="3" required>{{ ticket.problem or '' }}</textarea>
+    </div>
+
+    <div class="col-md-6">
+      <label class="form-label">Fix</label>
+      <textarea name="fix" class="form-control" rows="3">{{ ticket.fix or '' }}</textarea>
+    </div>
+
+    <div class="col-md-6">
+      <label class="form-label">Root cause</label>
+      <textarea name="root_cause" class="form-control" rows="3">{{ ticket.root_cause or '' }}</textarea>
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Time spent (minutes)</label>
+      <input type="number" min="0" name="time_spent_minutes" class="form-control"
+             value="{{ ticket.time_spent_minutes if ticket.time_spent_minutes is not none else '' }}">
+    </div>
+
+    <div class="col-md-4">
+      <label class="form-label">Closed at</label>
+      <input type="datetime-local" name="closed_at" class="form-control"
+             value="{{ ticket.closed_at.strftime(form_dt) if ticket.closed_at else '' }}">
+      <div class="form-text">Only used when status is Closed. Leave empty = now.</div>
+    </div>
+  </div>
+
+  <div class="mt-4">
+    <button class="btn btn-primary">Save</button>
+    <a class="btn btn-link" href="{{ url_for('ticket_list') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

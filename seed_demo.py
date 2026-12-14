@@ -1,0 +1,102 @@
+"""
+seed_demo.py - fill a SEPARATE demo database (demo.db) with fake tickets,
+for screenshots and for trying the app without real data.
+
+    python seed_demo.py
+
+- Writes to demo.db, never to tickets.db.
+- Uses the fake branch names from config.example.yaml.
+- Refuses to run if demo.db already has tickets (delete demo.db to start over).
+
+Then run the app on the demo data (PowerShell):
+    $env:TICKETS_DB = "demo.db"; $env:TICKETS_CONFIG = "config.example.yaml"; python app.py
+"""
+import os
+import random
+import sys
+from datetime import datetime, timedelta
+
+# Must be set BEFORE "import app", because app.py reads them when it loads.
+# (Plain assignment, not setdefault: the demo must never touch the real database.)
+os.environ["TICKETS_DB"] = "demo.db"
+os.environ["TICKETS_CONFIG"] = "config.example.yaml"
+
+from app import CONFIG, DB_PATH, app  # noqa: E402  (import after setting env vars)
+from models import Ticket, db  # noqa: E402
+
+TICKET_COUNT = 40
+DAYS_BACK = 30
+
+# Fake but realistic problems per category: (device, problem, fix, root cause)
+SAMPLES = {
+    "POS": [
+        ("POS 1", "POS frozen on the payment screen", "Restarted the POS app", "App memory leak"),
+        ("Card terminal", "Card terminal not connecting to POS", "Re-paired terminal with POS", "Terminal lost pairing"),
+        ("POS 2", "Wrong prices on receipts", "Re-synced menu prices", "Price update not pushed"),
+    ],
+    "Network": [
+        ("Router", "No internet in branch", "Restarted router; ISP fixed the line", "ISP outage"),
+        ("Access point", "Staff Wi-Fi very slow", "Changed Wi-Fi channel", "Channel interference"),
+        ("Router", "VPN to HQ down", "Re-created VPN tunnel", "Router settings reset after power cut"),
+    ],
+    "Camera/NVR": [
+        ("Camera 3", "Camera offline", "Replaced PoE cable", "Damaged cable"),
+        ("NVR", "NVR not recording", "Replaced faulty hard disk", "Disk failure"),
+    ],
+    "ERP": [
+        ("Office PC", "Cannot log in to ERP", "Reset the user's password", "Password expired"),
+        ("Office PC", "Stock transfer stuck in ERP", "Cleared the pending transaction", "Sync interrupted"),
+    ],
+    "PC": [
+        ("Office PC", "PC very slow", "Removed startup apps and cleaned disk", "Disk almost full"),
+        ("Office PC", "PC does not start", "Reseated RAM", "Loose RAM module"),
+    ],
+    "Printer": [
+        ("Kitchen printer", "Kitchen printer not printing orders", "Cleared paper jam", "Paper jam"),
+        ("Receipt printer", "Receipts printing very faint", "Replaced thermal paper roll", "Low-quality paper"),
+    ],
+    "Other": [
+        ("Phone", "Branch phone line dead", "Reported to the phone company", "Provider fault"),
+    ],
+}
+REPORTERS = ["Cashier", "Branch staff", "Kitchen staff", "Accountant", "Storekeeper"]
+
+
+def make_ticket(rng, now):
+    """Build one random-but-realistic ticket."""
+    category = rng.choice(list(SAMPLES))
+    device, problem, fix, cause = rng.choice(SAMPLES[category])
+    # The first 3 branches get extra tickets, so "top repeat problems" has data
+    branch = rng.choice(CONFIG["branches"][:3] * 3 + CONFIG["branches"])
+    opened = now - timedelta(days=rng.randint(0, DAYS_BACK - 1),
+                             hours=rng.randint(0, 10), minutes=rng.randint(0, 59))
+
+    # Most tickets are closed; recent ones are more likely to still be open
+    status = rng.choices(["Closed", "In Progress", "Open"], weights=[80, 10, 10])[0]
+    closed = None
+    if status == "Closed":
+        closed = min(opened + timedelta(minutes=rng.randint(15, 60 * 24)), now)
+
+    return Ticket(
+        branch=branch, category=category, device=device, problem=problem,
+        fix=fix if status == "Closed" else "",
+        root_cause=cause if status == "Closed" else "",
+        status=status, opened_at=opened, closed_at=closed,
+        time_spent_minutes=rng.choice([10, 15, 20, 30, 45, 60, 90]),
+        reported_by=rng.choice(REPORTERS),
+    )
+
+
+def main():
+    with app.app_context():
+        if Ticket.query.count() > 0:
+            sys.exit(f"STOP: {DB_PATH} already has tickets. Delete demo.db to start over.")
+        rng = random.Random(7)   # fixed seed -> the same demo data every time
+        now = datetime.now()
+        db.session.add_all(make_ticket(rng, now) for _ in range(TICKET_COUNT))
+        db.session.commit()
+        print(f"Added {TICKET_COUNT} demo tickets to {DB_PATH}")
+
+
+if __name__ == "__main__":
+    main()

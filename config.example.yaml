@@ -1,0 +1,34 @@
+# config.example.yaml - FAKE names, safe to publish.
+# To use the app with your own sites: copy this file to config.yaml and edit it.
+# (config.yaml is in .gitignore, so real names never get uploaded.)
+# If config.yaml doesn't exist, the app uses this file.
+
+branches:
+  - Branch-A
+  - Branch-B
+  - Branch-C
+  - Branch-D
+  - Branch-E
+  - Branch-F
+  - Branch-G
+  - Branch-H
+  - Branch-I
+  - Branch-J
+  - Branch-K
+  - Branch-L
+  - Branch-M
+  - Branch-N
+  - Branch-O
+  - Branch-P
+  - HQ
+  - Factory
+  - Warehouse
+
+categories:
+  - POS
+  - Network
+  - Camera/NVR
+  - ERP
+  - PC
+  - Printer
+  - Other
