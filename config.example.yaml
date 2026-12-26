@@ -23,6 +23,8 @@ branches:
   - HQ
   - Factory
   - Warehouse
+  - Call center
+  - All branches
 
 categories:
   - POS
@@ -33,6 +35,7 @@ categories:
   - Printer
   - Server
   - Power
+  - Routine
   - Other
 
 # Suggestions for the "Device" and "Reported by" boxes.
@@ -82,6 +85,24 @@ templates:
     problem: Phone can't connect to Wi-Fi
     root_cause: Phone MAC address not in the router's MAC filter list
     fix: Added the phone's MAC address to the router's MAC filter
+
+  - name: Daily close - branches
+    ticket_type: Routine
+    category: Routine
+    device: All branches
+    problem: "Daily close check: confirm every branch closed its period."
+    fix: All branches closed.
+    root_cause: (routine)
+    time_spent_minutes: 10
+
+  - name: Daily close - call center
+    ticket_type: Routine
+    category: Routine
+    device: Call center
+    problem: Daily call center restart after confirming all orders are closed.
+    fix: All orders closed; call center restarted.
+    root_cause: (routine)
+    time_spent_minutes: 15
 
 reporters:
   - Cashier

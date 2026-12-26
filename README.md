@@ -18,21 +18,24 @@ so I can spot repeat problems and fix the real cause.
 ## Features
 
 **Logging tickets**
+- Types: **Fault** (something broke) / **Request** (someone asked) / **Routine** (daily work), so routine work does not hide the real fault numbers
 - Statuses: Open / In Progress / **Waiting** (on a purchase, approval or vendor) / Closed
 - **Quick fill** buttons for common issues (e.g. "Power cut"), defined in the config file
 - **Duplicate** a ticket: same issue at another branch = change the branch and save
+- **Duplicate warning**: same branch and device within 2 hours = shows the earlier ticket and asks before saving
 - Device and "reported by" boxes suggest values from the config, but you can type anything
 - **Notes timeline** on each ticket ("asked manager", "part ordered"...) with timestamps
 - Spellcheck on text fields
 
 **Closing**
+- A ticket cannot be closed without a **root cause** and the **time spent**, because the stats are useless without them
 - **Quick close** button on the list
 - Smart times: if you enter the time spent, the close time is worked out, and the other way round
 - Time spent in Waiting is not counted in the time-to-resolve stats
 
 **Finding things**
 - Unfinished tickets pinned at the top, with colour badges per status
-- Search and filter by branch, category, status, date range and text
+- Search and filter by branch, category, type, status, date range and text
 - Keyboard shortcut: **N** = new ticket
 
 **Dashboard**
@@ -93,7 +96,7 @@ If `config.yaml` is missing, the app uses `config.example.yaml`.
 ### Try it with demo data
 
 ```powershell
-python seed_demo.py     # creates demo.db with 40 fake tickets and notes
+python seed_demo.py     # creates demo.db with 45 fake tickets and notes
 $env:TICKETS_DB = "demo.db"; $env:TICKETS_CONFIG = "config.example.yaml"; python app.py
 ```
 

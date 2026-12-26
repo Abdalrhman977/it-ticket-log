@@ -25,6 +25,8 @@ from app import CONFIG, DB_PATH, app  # noqa: E402  (import after setting env va
 from models import Note, Ticket, db  # noqa: E402
 
 TICKET_COUNT = 40
+# "All branches" is only for routine tasks, so leave it out of random tickets
+BRANCHES = [b for b in CONFIG["branches"] if b != "All branches"]
 DAYS_BACK = 30
 
 # Fake but realistic problems per category: (device, problem, fix, root cause)
@@ -66,6 +68,13 @@ SAMPLES = {
         ("Phone", "Branch phone line dead", "Reported to the phone company", "Provider fault"),
     ],
 }
+# Requests: nothing is broken, someone asked for something
+# (category, device, problem, fix, root cause)
+REQUESTS = [
+    ("ERP", "Office PC", "New employee needs an ERP user", "Created the user", "New employee (request)"),
+    ("Network", "Phone", "Manager's phone needs Wi-Fi access", "Added the phone to the MAC filter", "New device (request)"),
+    ("PC", "Laptop", "New laptop needs to be set up", "Installed Windows and the usual apps", "New laptop (request)"),
+]
 REPORTERS = ["Cashier", "Branch staff", "Kitchen staff", "Accountant", "Store manager"]
 
 # Example timelines for the notes feature: each is a list of notes, oldest first
@@ -79,10 +88,16 @@ NOTE_STORIES = [
 
 def make_ticket(rng, now):
     """Build one random-but-realistic ticket."""
-    category = rng.choice(list(SAMPLES))
-    device, problem, fix, cause = rng.choice(SAMPLES[category])
+    # About 1 in 5 tickets is a request, the rest are faults
+    if rng.random() < 0.2:
+        ticket_type = "Request"
+        category, device, problem, fix, cause = rng.choice(REQUESTS)
+    else:
+        ticket_type = "Fault"
+        category = rng.choice(list(SAMPLES))
+        device, problem, fix, cause = rng.choice(SAMPLES[category])
     # The first 3 branches get extra tickets, so "top repeat problems" has data
-    branch = rng.choice(CONFIG["branches"][:3] * 3 + CONFIG["branches"])
+    branch = rng.choice(BRANCHES[:3] * 3 + BRANCHES)
     opened = now - timedelta(days=rng.randint(0, DAYS_BACK - 1),
                              hours=rng.randint(0, 10), minutes=rng.randint(0, 59))
 
@@ -93,7 +108,7 @@ def make_ticket(rng, now):
         closed = min(opened + timedelta(minutes=rng.randint(15, 60 * 24)), now)
 
     ticket = Ticket(
-        branch=branch, category=category, device=device, problem=problem,
+        branch=branch, category=category, ticket_type=ticket_type, device=device, problem=problem,
         fix=fix if status == "Closed" else "",
         root_cause=cause if status == "Closed" else "",
         status=status, opened_at=opened, closed_at=closed,
@@ -112,6 +127,16 @@ def make_ticket(rng, now):
     return ticket
 
 
+def make_routine(now, days_ago):
+    """The daily close check, the same every morning."""
+    opened = (now - timedelta(days=days_ago)).replace(hour=10, minute=0, second=0, microsecond=0)
+    return Ticket(
+        branch="HQ", category="Routine", ticket_type="Routine", device="All branches",
+        problem="Daily close check: confirm every branch closed its period.",
+        fix="All branches closed.", root_cause="(routine)", status="Closed",
+        opened_at=opened, closed_at=opened + timedelta(minutes=10), time_spent_minutes=10)
+
+
 def main():
     with app.app_context():
         if Ticket.query.count() > 0:
@@ -119,8 +144,9 @@ def main():
         rng = random.Random(2)   # fixed seed -> the same demo data every time
         now = datetime.now()
         db.session.add_all(make_ticket(rng, now) for _ in range(TICKET_COUNT))
+        db.session.add_all(make_routine(now, d) for d in range(1, 6))
         db.session.commit()
-        print(f"Added {TICKET_COUNT} demo tickets ({Note.query.count()} notes) to {DB_PATH}")
+        print(f"Added {Ticket.query.count()} demo tickets ({Note.query.count()} notes) to {DB_PATH}")
 
 
 if __name__ == "__main__":

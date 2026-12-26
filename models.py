@@ -22,6 +22,13 @@ STATUSES = ["Open", "In Progress", "Waiting", "Closed"]
 STATUS_COLORS = {"Open": "danger", "In Progress": "warning",
                  "Waiting": "info", "Closed": "success"}
 
+# What KIND of work a ticket is. Keeps the fault stats honest:
+#   Fault   = something broke (power cut, router down, ERP error)
+#   Request = someone asked for something (new user, file transfer, setup)
+#   Routine = planned daily/weekly work (daily close, call center restart)
+TICKET_TYPES = ["Fault", "Request", "Routine"]
+TYPE_COLORS = {"Fault": "danger", "Request": "primary", "Routine": "secondary"}
+
 
 class Ticket(db.Model):
     """One row in the 'ticket' table = one issue a branch called about."""
@@ -37,6 +44,7 @@ class Ticket(db.Model):
     fix = db.Column(db.Text)                    # what you did to solve it
     root_cause = db.Column(db.Text)             # WHY it happened (useful for spotting patterns)
     status = db.Column(db.String(20), nullable=False, default="Open")
+    ticket_type = db.Column(db.String(20), nullable=False, default="Fault")   # see TICKET_TYPES
 
     # default=datetime.now -> filled automatically when the ticket is created
     # (pass the function, not datetime.now(), so it runs at save time)

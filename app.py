@@ -18,7 +18,8 @@ from sqlalchemy import case, or_
 
 import backup
 import reports
-from models import STATUS_COLORS, STATUSES, Note, Ticket, db
+from models import (STATUS_COLORS, STATUSES, TICKET_TYPES, TYPE_COLORS, Note,
+                    Ticket, db)
 
 # ------------------------------------------------------------------ settings
 
@@ -58,6 +59,8 @@ db.init_app(app)
 
 # Jinja "globals" are available in EVERY template without passing them each time
 app.jinja_env.globals["status_colors"] = STATUS_COLORS
+app.jinja_env.globals["type_colors"] = TYPE_COLORS
+app.jinja_env.globals["ticket_types"] = TICKET_TYPES
 
 # Date formats used by the HTML inputs
 FORM_DT = "%Y-%m-%dT%H:%M"   # <input type="datetime-local">
@@ -99,6 +102,8 @@ def fill_ticket_from_form(ticket):
         errors.append("Pick a valid category.")
     if form.get("status") not in STATUSES:
         errors.append("Pick a valid status.")
+    if form.get("ticket_type") not in TICKET_TYPES:
+        errors.append("Pick a valid type.")
     if not form.get("problem", "").strip():
         errors.append("Problem is required.")
 
@@ -108,10 +113,14 @@ def fill_ticket_from_form(ticket):
 
     ticket.branch = form.get("branch")
     ticket.category = form.get("category")
+    ticket.ticket_type = form.get("ticket_type")
     ticket.device = form.get("device", "").strip()
     ticket.problem = form.get("problem", "").strip()
     ticket.fix = form.get("fix", "").strip()
     ticket.root_cause = form.get("root_cause", "").strip()
+    # Routine work has no "cause": fill it in so the close rule below is happy
+    if ticket.ticket_type == "Routine" and not ticket.root_cause:
+        ticket.root_cause = "(routine)"
     ticket.reported_by = form.get("reported_by", "").strip()
     ticket.time_spent_minutes = int(minutes) if minutes.isdigit() else None
     # opened_at is editable because you often log the call after it happened.
@@ -121,6 +130,9 @@ def fill_ticket_from_form(ticket):
     # --- closing logic (the rules are in close_ticket below) ---
     new_status = form.get("status")
     if new_status == "Closed":
+        # A closed ticket without these is useless for the stats, so insist.
+        # (Minutes = YOUR work time, not the outage length - type it yourself.)
+        errors += missing_close_fields(ticket)
         close_ticket(ticket, parse_dt(form.get("closed_at")))
         if ticket.closed_at < ticket.opened_at:
             errors.append("Closed at can't be earlier than Opened at.")
@@ -130,6 +142,34 @@ def fill_ticket_from_form(ticket):
         ticket.status = new_status
 
     return errors
+
+
+def missing_close_fields(ticket):
+    """What a ticket still needs before it may be closed. Empty list = OK."""
+    missing = []
+    if not (ticket.root_cause or "").strip():
+        missing.append("Root cause is required to close a ticket.")
+    if ticket.time_spent_minutes is None:
+        missing.append("Time spent is required to close a ticket (your work time, not the outage).")
+    return missing
+
+
+def find_duplicates(ticket, hours=2):
+    """
+    Tickets at the SAME branch (and same device, if one is filled in) opened
+    within `hours` of this one. Catches logging the same call twice.
+        SELECT * FROM ticket WHERE branch = :b AND opened_at BETWEEN :start AND :end
+               [AND lower(device) = :device] AND id != :id
+    """
+    window = timedelta(hours=hours)
+    q = Ticket.query.filter(Ticket.branch == ticket.branch,
+                            Ticket.opened_at.between(ticket.opened_at - window,
+                                                     ticket.opened_at + window))
+    if ticket.device:
+        q = q.filter(db.func.lower(Ticket.device) == ticket.device.lower())
+    if ticket.id:
+        q = q.filter(Ticket.id != ticket.id)
+    return q.order_by(Ticket.opened_at).all()
 
 
 def track_waiting(ticket, new_status):
@@ -192,6 +232,8 @@ def filtered_query(args):
         q = q.filter(Ticket.category == args["category"])
     if args.get("status"):
         q = q.filter(Ticket.status == args["status"])
+    if args.get("type"):
+        q = q.filter(Ticket.ticket_type == args["type"])
 
     start = parse_dt(args.get("date_from"), FORM_DATE)
     if start:
@@ -216,7 +258,7 @@ def filtered_query(args):
 
 
 # Columns used by both exports, in this order
-EXPORT_FIELDS = ["id", "branch", "category", "device", "problem", "fix", "root_cause",
+EXPORT_FIELDS = ["id", "ticket_type", "branch", "category", "device", "problem", "fix", "root_cause",
                  "status", "opened_at", "closed_at", "time_spent_minutes", "reported_by"]
 
 
@@ -269,13 +311,21 @@ def ticket_new():
     source_id = request.args.get("from", type=int)
     if request.method == "GET" and source_id:
         source = db.session.get(Ticket, source_id) or abort(404)
-        for field in ["branch", "category", "device", "problem", "fix",
+        for field in ["branch", "category", "ticket_type", "device", "problem", "fix",
                       "root_cause", "reported_by"]:
             setattr(ticket, field, getattr(source, field))   # ticket.X = source.X
         flash(f"Copied from ticket #{source.id}. Change the branch and save.", "info")
 
+    duplicates = []
     if request.method == "POST":
         errors = fill_ticket_from_form(ticket)
+        # Possible duplicate? Show it and ask once; the "Save anyway" tick box
+        # sends confirm_duplicate=1 and lets the save go through.
+        if not errors and not request.form.get("confirm_duplicate"):
+            duplicates = find_duplicates(ticket)
+            if duplicates:
+                errors.append("Possible duplicate - check the tickets below, then tick "
+                              "'Save anyway' if this is a different issue.")
         if not errors:
             db.session.add(ticket)   # stage the new row...
             db.session.commit()      # ...and write it to tickets.db
@@ -283,7 +333,7 @@ def ticket_new():
             return redirect(url_for("ticket_list"))
         for e in errors:
             flash(e, "danger")
-    return render_template("form.html", ticket=ticket, config=CONFIG,
+    return render_template("form.html", ticket=ticket, config=CONFIG, duplicates=duplicates,
                            statuses=STATUSES, form_dt=FORM_DT)
 
 
@@ -326,6 +376,12 @@ def ticket_quick_close(ticket_id):
     should be a POST, so just opening a link can never close a ticket.
     """
     ticket = db.session.get(Ticket, ticket_id) or abort(404)
+    missing = missing_close_fields(ticket)
+    if ticket.status != "Closed" and missing:
+        # Can't quick-close an incomplete ticket: open it so you can fill the gaps
+        for m in missing:
+            flash(m, "warning")
+        return redirect(url_for("ticket_edit", ticket_id=ticket.id))
     if ticket.status != "Closed":
         close_ticket(ticket)
         db.session.commit()
@@ -397,6 +453,7 @@ def add_missing_columns(new_columns):
 NEW_COLUMNS = {
     "waiting_minutes": "INTEGER",
     "waiting_since": "DATETIME",
+    "ticket_type": "VARCHAR(20) NOT NULL DEFAULT 'Fault'",
 }
 
 with app.app_context():

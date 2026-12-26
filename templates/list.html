@@ -46,6 +46,15 @@
       </select>
     </div>
     <div class="col-md-2">
+      <label class="form-label small">Type</label>
+      <select name="type" class="form-select form-select-sm">
+        <option value="">All</option>
+        {% for t in ticket_types %}
+          <option {{ 'selected' if t == args.get('type') }}>{{ t }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-md-2">
       <label class="form-label small">Opened from</label>
       <input type="date" name="date_from" class="form-control form-control-sm" value="{{ args.get('date_from', '') }}">
     </div>
@@ -68,7 +77,7 @@
 <table class="table table-hover bg-white shadow-sm">
   <thead class="table-light">
     <tr>
-      <th>#</th><th>Opened</th><th>Branch</th><th>Category</th>
+      <th>#</th><th>Opened</th><th>Type</th><th>Branch</th><th>Category</th>
       <th>Device</th><th>Problem</th><th>Status</th><th>Closed</th><th></th>
     </tr>
   </thead>
@@ -79,6 +88,7 @@
     <tr class="{{ 'table-warning' if stale }}">
       <td>{{ t.id }}</td>
       <td>{{ t.opened_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td><span class="badge text-bg-{{ type_colors.get(t.ticket_type, 'secondary') }}">{{ t.ticket_type }}</span></td>
       <td>{{ t.branch }}</td>
       <td>{{ t.category }}</td>
       <td>{{ t.device or '' }}</td>
